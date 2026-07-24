@@ -1,0 +1,12 @@
+opencv-python>=4.8.0
+numpy>=1.24.0
+Pillow>=10.0.0
+openai>=1.0.0
+requests>=2.31.0
+pygame>=2.5.0
+soundfile>=0.12.0
+sounddevice>=0.4.0
+SpeechRecognition>=3.10.0
+pyaudio>=0.2.11
+vosk>=0.3.45
+python-dateutil>=2.8.2
