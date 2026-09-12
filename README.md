@@ -43,8 +43,3 @@ python project/main.py
 
 更完整的说明见 `project/README.txt`。
 
-## 仓库说明
-
-- `.env` 不会提交到仓库。
-- `测试.mp4` 体积超过 GitHub 普通仓库单文件限制，已默认忽略；如需上传演示视频，建议使用 Git LFS 或发布到 Releases。
-- `前期/`、`中期/`、`原版备份/` 和 `开销账目.xlsx` 属于本地材料，已默认忽略。
