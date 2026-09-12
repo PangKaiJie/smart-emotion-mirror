@@ -12,6 +12,7 @@ from realtime_info import RealtimeInfoManager
 from schedule_manager import ScheduleManager
 from intent_analyzer import IntentAnalyzer
 from wake_word_detector import WakeWordDetector
+from realtime_voice_service import RealtimeVoiceService
 import config
 
 
@@ -66,6 +67,147 @@ class ExpressionAnalyzerApp:
         self.music_subdialog_active = False
         self.music_subdialog_type = None
         self._goodbye_played = False
+        self.realtime_voice = None
+        self.realtime_voice_failed = False
+        self._realtime_pending_schedule = False
+        self._realtime_pending_music_type = False
+        self._realtime_music_type = None
+        if config.REALTIME_VOICE_CONFIG["enabled"]:
+            self.realtime_voice = RealtimeVoiceService(
+                api_key=api_key,
+                url=config.REALTIME_VOICE_CONFIG["url"],
+                model=config.REALTIME_VOICE_CONFIG["model"],
+                voice=config.REALTIME_VOICE_CONFIG["voice"],
+                instructions=(
+                    "你是智能魔镜的语音助手小芊。请用自然、简洁、温暖的中文回答。"
+                    "本地程序会执行音乐、天气、日程和结束对话等功能。"
+                    "你只能根据系统提供的本地执行结果播报，不能自行声称尚未执行的功能已经完成。"
+                    "如果系统要求你只播报指定内容，请严格遵守，不要追加问题或额外建议。"
+                    "回复尽量控制在两三句话内，适合语音播放。"
+                ),
+                on_user_text=self._on_realtime_user_text,
+            )
+
+    def _on_realtime_user_text(self, text):
+        self.last_active_time = time.time()
+        self.consecutive_failures = 0
+        return self._route_realtime_command(text)
+
+    def _route_realtime_command(self, text):
+        """Execute explicit commands locally before the model confirms them."""
+        command = text.strip().lower()
+
+        if any(word in command for word in ["再见", "拜拜", "结束对话", "退出"]):
+            self.state = self.STATE_ENDING
+            return None
+
+        music_type = self._extract_music_type(text)
+
+        if self._realtime_pending_music_type:
+            if music_type or "随便" in command or "都可以" in command:
+                chosen = music_type or "舒缓"
+                self._realtime_pending_music_type = False
+                self._execute_local_action("play_music", {"music_type": chosen})
+                return f"只播报：已开始播放{chosen}音乐。"
+            if any(word in command for word in ["你倒是放", "快放", "放呀", "放吧", "开始放"]):
+                self._realtime_pending_music_type = False
+                self._execute_local_action("play_music", {"music_type": "舒缓"})
+                return "只播报：已开始播放舒缓音乐。"
+            return "只说这一句：请从舒缓、动感、伤感、快乐中选择一种音乐类型。"
+
+        if any(word in command for word in ["换一个", "换首", "再换一个", "再来一首"]):
+            chosen = self._realtime_music_type or "舒缓"
+            self._execute_local_action("play_music", {"music_type": chosen})
+            return f"只播报：已切换到{chosen}音乐。"
+
+        if any(word in command for word in ["停止音乐", "停下音乐", "停音乐", "别放了", "不要放了", "可以停了", "停一下"]):
+            self.music_player.stop_music()
+            return "只播报：音乐已停止。"
+
+        if music_type and any(word in command for word in ["音乐", "听", "播放", "来点", "放点"]):
+            self._execute_local_action("play_music", {"music_type": music_type})
+            return f"只播报：已开始播放{music_type}音乐。"
+
+        if any(word in command for word in ["播放音乐", "放音乐", "听音乐", "来点音乐", "放点音乐"]):
+            self._realtime_pending_music_type = True
+            return "只说这一句：请从舒缓、动感、伤感、快乐中选择一种音乐类型。"
+
+        if self._realtime_pending_schedule and not any(word in command for word in ["日程", "提醒"]):
+            schedule = self.scheduler_manager.parse_and_create_schedule(text)
+            if schedule:
+                self.current_schedule = schedule
+                self._realtime_pending_schedule = False
+                return f"只播报：日程已创建，{schedule['time']}，{schedule['content']}。"
+            return "请告诉用户没有识别出有效的日程时间和内容。"
+
+        if any(word in command for word in ["添加日程", "安排日程", "创建日程", "记一下", "日程", "提醒"]):
+            has_time = any(word in command for word in ["点", "时", ":", "：", "上午", "下午", "早上", "晚上", "中午"])
+            if has_time:
+                schedule = self.scheduler_manager.parse_and_create_schedule(text)
+                if schedule:
+                    self.current_schedule = schedule
+                    return f"只播报：日程已创建，{schedule['time']}，{schedule['content']}。"
+                return "请告诉用户没有识别出有效的日程时间。"
+            self._realtime_pending_schedule = True
+            return "请询问用户想设置的时间和日程内容。"
+
+        if any(word in command for word in ["查询天气", "天气怎么样", "天气如何", "天气"]):
+            data = self.realtime_info.get_detailed_weather()
+            return f"只根据本地天气数据播报：{self._generate_weather_report(data)}" if data else "只播报：暂时无法获取天气信息。"
+
+        if any(word in command for word in ["外出提醒", "出门提醒", "我要出门", "我要出去"]):
+            data = self.realtime_info.get_detailed_weather()
+            return f"请根据这条本地天气信息给出简短外出提醒：{self._generate_weather_report(data)}" if data else "只播报：暂时无法获取外出天气信息。"
+
+        return None
+
+    def _execute_local_action(self, name, arguments):
+        """执行实时语音路由确认后的本地动作，不依赖模型 Function Calling。"""
+        if name == "get_current_weather":
+            data = self.realtime_info.get_detailed_weather()
+            if not data:
+                return "暂时无法获取天气数据。"
+            return self._generate_weather_report(data)
+
+        if name == "play_music":
+            music_type = arguments.get("music_type", "舒缓")
+            self._realtime_music_type = music_type
+            folder = self.music_player._get_folder_by_music_type(music_type)
+            self.music_player.stop_music()
+            threading.Thread(
+                target=self.music_player.play_music_from_folder,
+                args=(folder,),
+                kwargs={"duration": config.MUSIC_CONFIG["default_duration"]},
+                daemon=True,
+            ).start()
+            return f"已开始播放{music_type}音乐。"
+
+        if name == "create_schedule":
+            schedule_time = str(arguments.get("schedule_time", "")).strip()
+            schedule_content = str(arguments.get("schedule_content", "")).strip()
+            if not schedule_time or not schedule_content:
+                return "缺少日程时间或内容，暂时没有创建。"
+            self.current_schedule = {
+                "time": schedule_time,
+                "content": schedule_content,
+                "created_at": time.time(),
+                "reminded": False,
+            }
+            self.scheduler_manager.current_schedule = self.current_schedule
+            return f"日程已创建：{schedule_time}，{schedule_content}。"
+
+        if name == "get_current_state":
+            state = self.analyzer.get_latest_result() or {}
+            return (
+                f"当前情绪：{state.get('emotion_raw', state.get('emotion_category', '平静'))}；"
+                f"疲劳程度：{state.get('fatigue_level', '精力尚可')}。"
+            )
+
+        if name == "end_conversation":
+            self.state = self.STATE_ENDING
+            return "对话即将结束。"
+
+        return f"未找到工具：{name}。"
     
     def load_emotion_images(self):
         """加载情绪对应的图片"""
@@ -435,6 +577,7 @@ class ExpressionAnalyzerApp:
         if self.wake_detector.is_detected():
             print("\n唤醒成功，开始开场...")
             self.wake_detector.reset_detection()
+            self.wake_detector.stop_listening()
             self.state = self.STATE_OPENING
             self.interaction_started = False  # 重置开场标志
             
@@ -461,6 +604,18 @@ class ExpressionAnalyzerApp:
             self._goodbye_played = False
             self.state = self.STATE_ENDING
             return
+
+        # New path: one long-lived realtime session replaces the old
+        # record -> HTTP ASR -> intent -> HTTP TTS loop.
+        if self.realtime_voice and not self.realtime_voice_failed:
+            if not self.realtime_voice.is_running:
+                try:
+                    self.realtime_voice.start()
+                except Exception as exc:
+                    self.realtime_voice_failed = True
+                    print(f"实时语音启动失败，将回退到旧语音流程: {exc}")
+            if self.realtime_voice.is_running:
+                return
         
         # 如果当前没有在录音、没有在播放音乐、没有在子对话中，开始新一轮监听
         if (not self.music_player.is_listening and 
@@ -470,10 +625,14 @@ class ExpressionAnalyzerApp:
 
     def _handle_ending_state(self, frame):
         """结束状态：播放再见语音，返回等待"""
+        if self.realtime_voice and self.realtime_voice.is_running:
+            self.realtime_voice.stop()
         if not hasattr(self, '_ending_played') or not self._ending_played:
             self._ending_played = True
             # 播放再见音频
-            if not self._goodbye_played:
+            if not self._goodbye_played and not (
+                self.realtime_voice and not self.realtime_voice_failed
+            ):
                 self.music_player.play_local_audio("goodbye") 
                 self._goodbye_played = True
             time.sleep(2)  # 等待播放
@@ -481,6 +640,8 @@ class ExpressionAnalyzerApp:
         # 重置唤醒检测器，避免残留唤醒触发
         if self.wake_detector:
             self.wake_detector.reset_detection()
+            if not self.wake_detector.is_listening:
+                self.wake_detector.start_listening()
 
         # 重置状态
         self.state = self.STATE_WAITING
@@ -527,26 +688,31 @@ class ExpressionAnalyzerApp:
                 while self.analyzer.tts_service.is_playing:
                     time.sleep(0.1)
                 
-                # 3. 日程交互（沿用原有逻辑）
-                print("询问日程安排...")
-                self.music_player.play_local_audio("schedule")
-                
-                schedule_audio = self.music_player.record_voice_command(timeout=10, phrase_time_limit=7)
-                if schedule_audio:
-                    schedule_text = self.music_player.recognize_speech(schedule_audio)
-                    if schedule_text:
-                        print(f"识别到的日程: {schedule_text}")
-                        self.current_schedule = self.scheduler_manager.parse_and_create_schedule(schedule_text)
-                
-                # 4. 主动音乐关怀
-                print("进行主动音乐关怀...")
-                music_success = self.music_player.process_music_interaction(
-                    emotion_desc, emotion_category, fatigue_level
-                )
-                if music_success:
-                    print("音乐已播放，等待播放完成后进入主动阶段")
+                if self.realtime_voice and not self.realtime_voice_failed:
+                    # Realtime mode owns the microphone after the opening
+                    # greeting. Scheduling and music requests are handled by
+                    # the realtime local router instead of the legacy one-shot ASR
+                    # prompts, so users are not asked to answer twice.
+                    print("实时语音模式：跳过旧的日程录音和主动音乐问询")
                 else:
-                    print("未播放音乐，直接进入主动阶段")
+                    # Legacy fallback path.
+                    print("询问日程安排...")
+                    self.music_player.play_local_audio("schedule")
+                    schedule_audio = self.music_player.record_voice_command(timeout=10, phrase_time_limit=7)
+                    if schedule_audio:
+                        schedule_text = self.music_player.recognize_speech(schedule_audio)
+                        if schedule_text:
+                            print(f"识别到的日程: {schedule_text}")
+                            self.current_schedule = self.scheduler_manager.parse_and_create_schedule(schedule_text)
+
+                    print("进行主动音乐关怀...")
+                    music_success = self.music_player.process_music_interaction(
+                        emotion_desc, emotion_category, fatigue_level
+                    )
+                    if music_success:
+                        print("音乐已播放，等待播放完成后进入主动阶段")
+                    else:
+                        print("未播放音乐，直接进入主动阶段")
 
                 print("开场流程完成")
                 
@@ -570,6 +736,9 @@ class ExpressionAnalyzerApp:
         self.interaction_started = False
         self.is_interacting = False
         self.realtime_info.stop()
+
+        if self.realtime_voice:
+            self.realtime_voice.stop()
         
         # 停止音乐播放
         if hasattr(self, 'music_player'):
@@ -888,7 +1057,11 @@ def main():
     if not api_key:
         raise RuntimeError("请先设置环境变量 DASHSCOPE_API_KEY")
 
-    skip_wake_word = os.getenv("SMART_MIRROR_SKIP_WAKE", "").lower() in ("1", "true", "yes", "on")
+    # config is imported before load_env_file(); refresh env-backed settings now.
+    config.TTS_CONFIG = config.get_tts_config()
+    config.REALTIME_VOICE_CONFIG = config.get_realtime_voice_config()
+    # 默认不启动唤醒词，直接进入开场流程；设置为 0 才启用 Vosk 唤醒。
+    skip_wake_word = os.getenv("SMART_MIRROR_SKIP_WAKE", "1").lower() in ("1", "true", "yes", "on")
     app = ExpressionAnalyzerApp(api_key, skip_wake_word=skip_wake_word)
     app.run()
 

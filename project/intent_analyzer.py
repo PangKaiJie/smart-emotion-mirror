@@ -2,6 +2,7 @@ import json
 import os
 import re
 from openai import OpenAI
+import config
 
 class IntentAnalyzer:
     """意图分析器 - 使用千问大模型分析用户指令意图"""
@@ -63,7 +64,7 @@ class IntentAnalyzer:
             
             # 调用千问API
             response = self.client.chat.completions.create(
-                model="qwen2.5-omni-7b",
+                model=config.MULTIMODAL_MODEL,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.1,
                 response_format={"type": "json_object"}  # 确保返回JSON

@@ -13,11 +13,18 @@ CAMERA_WIDTH = 1280
 CAMERA_HEIGHT = 720
 
 # 语音合成配置
-TTS_CONFIG = {
-    "enabled": True,
-    "voice": "Cherry",  # 语音音色
-    "model": "qwen3-omni-flash",  # 使用的模型
-}
+def get_tts_config():
+    return {
+        "enabled": True,
+        "voice": os.getenv("DASHSCOPE_REALTIME_VOICE", "Tina"),
+        "model": os.getenv("DASHSCOPE_TTS_MODEL", "qwen3.5-omni-flash"),
+    }
+
+TTS_CONFIG = get_tts_config()
+
+# HTTP 多模态模型：用于表情分析和旧语音回退流程。
+# realtime 模型使用 WebSocket，不能直接替代这里的 HTTP 调用。
+MULTIMODAL_MODEL = os.getenv("DASHSCOPE_MULTIMODAL_MODEL", "qwen3.5-omni-flash")
 
 # 音乐播放配置
 MUSIC_CONFIG = {
@@ -28,3 +35,18 @@ MUSIC_CONFIG = {
     "listen_timeout": 10,  # 语音监听超时（秒）
     "phrase_time_limit": 5,  # 单次语音时长限制（秒）
 }
+
+# Qwen3.5 Omni Realtime voice conversation configuration
+def get_realtime_voice_config():
+    """Read after main.py has loaded the repository .env file."""
+    return {
+        "enabled": os.getenv("SMART_MIRROR_REALTIME_VOICE", "1").lower() in ("1", "true", "yes", "on"),
+        "model": os.getenv("DASHSCOPE_REALTIME_MODEL", "qwen3.5-omni-flash-realtime"),
+        "url": os.getenv(
+            "DASHSCOPE_REALTIME_URL",
+            "wss://llm-bjup29tr8seuz9ue.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime",
+        ),
+        "voice": os.getenv("DASHSCOPE_REALTIME_VOICE", "Tina"),
+    }
+
+REALTIME_VOICE_CONFIG = get_realtime_voice_config()

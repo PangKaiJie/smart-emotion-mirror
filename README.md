@@ -17,6 +17,10 @@
 
 ```env
 DASHSCOPE_API_KEY=your_dashscope_api_key_here
+DASHSCOPE_REALTIME_URL=wss://llm-bjup29tr8seuz9ue.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime
+DASHSCOPE_REALTIME_MODEL=qwen3.5-omni-flash-realtime
+DASHSCOPE_REALTIME_VOICE=Tina
+SMART_MIRROR_REALTIME_VOICE=1
 QWEATHER_API_KEY=your_qweather_api_key_here
 QWEATHER_API_HOST=devapi.qweather.com
 ```
@@ -28,10 +32,12 @@ pip install -r project/requirements.txt
 python project/main.py
 ```
 
-跳过语音唤醒、直接测试后续功能：
+语音交互默认使用 Qwen3.5 Omni Realtime。它通过 WebSocket 持续采集 16 kHz PCM 音频，并以 24 kHz PCM 流式播放回复；音乐、天气和日程等功能由本地工具执行。若需要暂时回退到旧的录音识别流程，将 `SMART_MIRROR_REALTIME_VOICE` 设置为 `0`。
+
+程序默认跳过语音唤醒，直接进入后续功能。如需启用“小芊”唤醒词：
 
 ```powershell
-$env:SMART_MIRROR_SKIP_WAKE="1"
+$env:SMART_MIRROR_SKIP_WAKE="0"
 python project/main.py
 ```
 

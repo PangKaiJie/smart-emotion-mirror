@@ -344,7 +344,7 @@ class ExpressionAnalyzer:
             
             # 使用流式调用
             completion = self.client.chat.completions.create(
-                model="qwen2.5-omni-7b",
+                model=config.MULTIMODAL_MODEL,
                 messages=messages,
                 modalities=["text"],
                 stream=True,

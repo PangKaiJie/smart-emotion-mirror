@@ -8,6 +8,7 @@ import time
 import os
 import uuid
 from openai import OpenAI
+import config
 
 class TTSService:
     """智能语音合成服务 - 使用Qwen-Omni生成动态问候语并播放"""
@@ -212,10 +213,10 @@ class TTSService:
             
             # 调用DashScope API（流式）
             completion = self.client.chat.completions.create(
-                model="qwen3-omni-flash",
+                model=config.TTS_CONFIG["model"],
                 messages=[{"role": "user", "content": prompt}],
                 modalities=["text", "audio"],
-                audio={"voice": "Cherry", "format": "wav"},
+                audio={"voice": config.TTS_CONFIG["voice"], "format": "wav"},
                 stream=True,
                 stream_options={"include_usage": True},
             )

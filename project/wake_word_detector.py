@@ -7,6 +7,7 @@ import sounddevice as sd
 import vosk
 import numpy as np
 import re
+import os
 
 class WakeWordDetector:
     """离线唤醒词检测器，监听"你好小芊"等唤醒词"""
@@ -20,17 +21,20 @@ class WakeWordDetector:
             wake_words: 唤醒词列表，默认为["你好小芊"]
         """
         if wake_words is None:
-            wake_words = ["你好小芊", "你好小千", "你好小倩", "你好小钱",
-                          "您好小芊", "您好小千", "您好小倩", "您好小钱",
-                          "小芊你好", "小千你好", "小倩你好", "小钱你好",
-                          "小芊您好", "小千您好", "小倩您好", "小钱您好",
-                          "小芊小芊", "小千小千", "小倩小倩", "小钱小钱",
-                          "小芊", "小千", "小倩", "小钱",
-                          "你好", "您好"]
+            wake_words = [
+                "你好小芊", "你好小千", "你好小倩", "你好小钱", "你好小茜", "你好小仙",
+                "您好小芊", "您好小千", "您好小倩", "您好小钱", "您好小茜", "您好小仙",
+                "小芊你好", "小千你好", "小倩你好", "小钱你好", "小茜你好", "小仙你好",
+                "小芊您好", "小千您好", "小倩您好", "小钱您好", "小茜您好", "小仙您好",
+                "小芊小芊", "小千小千", "小倩小倩", "小钱小钱", "小茜小茜", "小仙小仙",
+                "小芊", "小千", "小倩", "小钱", "小茜", "小仙",
+                # 宽松唤醒词：优先保证测试和实际使用时能唤醒。
+                "你好", "您好", "嗨", "嘿", "海",
+            ]
             
         self.wake_words = wake_words
         self.sample_rate = 16000
-        self.block_size = 8000  # 每次处理的音频块大小
+        self.block_size = 3200  # 200ms，降低唤醒延迟
         self.device = None  # 使用默认麦克风
         
         # 音频队列
@@ -40,6 +44,7 @@ class WakeWordDetector:
         self.is_listening = False
         self.detected = threading.Event()
         self.running = False
+        self._last_partial_text = ""
         
         # 加载Vosk模型
         try:
@@ -67,6 +72,7 @@ class WakeWordDetector:
         
         self.is_listening = True
         self.detected.clear()
+        self._last_partial_text = ""
         
         # 启动音频输入流
         self.stream = sd.RawInputStream(
@@ -109,7 +115,7 @@ class WakeWordDetector:
         import numpy as np
         
         # 音量阈值，只有超过此值的音频才进行处理
-        VOLUME_THRESHOLD = 800  # 可根据实际环境调整
+        VOLUME_THRESHOLD = int(os.getenv("SMART_MIRROR_WAKE_VOLUME_THRESHOLD", "250"))
         
         while self.running:
             try:
@@ -129,6 +135,9 @@ class WakeWordDetector:
                             # 获取识别结果
                             result = json.loads(self.recognizer.Result())
                             text = result.get("text", "")
+
+                            if text:
+                                print(f"[唤醒识别] {text}")
                             
                             # 检查是否包含唤醒词
                             if text and self._check_wake_word(text):
@@ -138,9 +147,14 @@ class WakeWordDetector:
                             # 部分结果（实时识别）
                             partial = json.loads(self.recognizer.PartialResult())
                             partial_text = partial.get("partial", "")
+
+                            if partial_text and partial_text != self._last_partial_text:
+                                print(f"[唤醒识别中] {partial_text}")
+                                self._last_partial_text = partial_text
                             
                             # 如果部分结果已经包含唤醒词，也可以触发
                             if partial_text and self._check_wake_word(partial_text):
+                                print(f"检测到唤醒词: '{partial_text}'")
                                 self.detected.set()
                     else:
                         pass

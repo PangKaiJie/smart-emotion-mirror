@@ -6,6 +6,7 @@ import pygame
 import speech_recognition as sr
 from openai import OpenAI
 import json
+import config
 
 class MusicPlayer:
     """音乐播放器 - 提供基于情绪的音乐推荐和播放功能"""
@@ -27,6 +28,7 @@ class MusicPlayer:
         self.is_listening = False
         self.current_music = None
         self.is_recording = False
+        self._music_playback_id = 0
         
         # 情绪到音乐类型的映射
         self.emotion_music_map = {
@@ -152,7 +154,7 @@ class MusicPlayer:
             
             # 调用千问API（必须使用流式输出）
             completion = self.client.chat.completions.create(
-                model="qwen3-omni-flash",
+                model=config.MULTIMODAL_MODEL,
                 messages=[
                     {
                         "role": "user",
@@ -241,7 +243,7 @@ class MusicPlayer:
     """
             
             response = self.client.chat.completions.create(
-                model="qwen2.5-omni-7b",
+                model=config.MULTIMODAL_MODEL,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.1  # 降低随机性，让回答更确定
             )
@@ -352,6 +354,7 @@ class MusicPlayer:
     
     def stop_music(self):
         """停止当前播放的音乐"""
+        self._music_playback_id += 1
         if pygame.mixer.music.get_busy():
             pygame.mixer.music.stop()
         self.current_music = None
@@ -506,7 +509,7 @@ class MusicPlayer:
     """
             
             response = self.client.chat.completions.create(
-                model="qwen2.5-omni-7b",
+                model=config.MULTIMODAL_MODEL,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.1,
                 response_format={"type": "json_object"}
@@ -719,6 +722,8 @@ class MusicPlayer:
             print(f"正在播放音乐: {os.path.basename(selected_music)} ")
             
             # 播放音乐
+            self._music_playback_id += 1
+            playback_id = self._music_playback_id
             self.is_playing = True
             self.current_music = selected_music
             pygame.mixer.music.load(selected_music)
@@ -730,10 +735,11 @@ class MusicPlayer:
                 while pygame.mixer.music.get_busy():
                     time.sleep(0.5)  # 每0.5秒检查一次，减少CPU占用
                 
-                # 音乐播放结束
-                print("音乐播放结束")
-                self.is_playing = False
-                self.current_music = None
+                # Ignore a waiter belonging to an interrupted/replaced track.
+                if playback_id == self._music_playback_id:
+                    print("音乐播放结束")
+                    self.is_playing = False
+                    self.current_music = None
             
             # 启动等待线程
             wait_thread = threading.Thread(target=wait_for_music_end, daemon=True)
@@ -980,7 +986,7 @@ class MusicPlayer:
 请生成："""
 
             response = self.client.chat.completions.create(
-                model="qwen2.5-omni-7b",
+                model=config.MULTIMODAL_MODEL,
                 messages=[{"role": "user", "content": prompt}],
                 temperature=0.7,
                 max_tokens=80
@@ -1007,10 +1013,10 @@ class MusicPlayer:
             prompt = f"请朗读这句话，不要添加任何其他内容：'{advice_text}'"
             
             completion = self.client.chat.completions.create(
-                model="qwen3-omni-flash",
+                model=config.TTS_CONFIG["model"],
                 messages=[{"role": "user", "content": prompt}],
                 modalities=["text", "audio"],
-                audio={"voice": "Cherry", "format": "wav"},
+                audio={"voice": config.TTS_CONFIG["voice"], "format": "wav"},
                 stream=True,
                 stream_options={"include_usage": True},
             )
