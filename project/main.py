@@ -72,6 +72,9 @@ class ExpressionAnalyzerApp:
         self._realtime_pending_schedule = False
         self._realtime_pending_music_type = False
         self._realtime_music_type = None
+        self._realtime_pending_emotion_music = False
+        self._realtime_recommended_music_type = None
+        self._realtime_active_announced = False
         if config.REALTIME_VOICE_CONFIG["enabled"]:
             self.realtime_voice = RealtimeVoiceService(
                 api_key=api_key,
@@ -82,6 +85,7 @@ class ExpressionAnalyzerApp:
                     "你是智能魔镜的语音助手小芊。请用自然、简洁、温暖的中文回答。"
                     "本地程序会执行音乐、天气、日程和结束对话等功能。"
                     "你只能根据系统提供的本地执行结果播报，不能自行声称尚未执行的功能已经完成。"
+                    "除非系统明确提供语音情绪分析结果，否则不要说‘听您的语气’、‘听起来’或声称从声音判断情绪。"
                     "如果系统要求你只播报指定内容，请严格遵守，不要追加问题或额外建议。"
                     "回复尽量控制在两三句话内，适合语音播放。"
                 ),
@@ -91,7 +95,22 @@ class ExpressionAnalyzerApp:
     def _on_realtime_user_text(self, text):
         self.last_active_time = time.time()
         self.consecutive_failures = 0
-        return self._route_realtime_command(text)
+        was_in_emotion_music_care = self._realtime_pending_emotion_music
+        instructions = self._route_realtime_command(text)
+        if (
+            was_in_emotion_music_care
+            and not self._realtime_pending_emotion_music
+            and self.state != self.STATE_ENDING
+        ):
+            print("情绪音乐关怀已完成")
+            self._announce_active_stage()
+        return instructions
+
+    def _announce_active_stage(self):
+        """只在音乐关怀真正结束后输出并标记主动对话阶段。"""
+        if not self._realtime_active_announced:
+            self._realtime_active_announced = True
+            print("已进入主动对话阶段")
 
     def _route_realtime_command(self, text):
         """Execute explicit commands locally before the model confirms them."""
@@ -103,6 +122,34 @@ class ExpressionAnalyzerApp:
 
         music_type = self._extract_music_type(text)
 
+        if self._realtime_pending_emotion_music:
+            decline_words = [
+                "不用", "不需要", "不想听", "不要听", "不想要", "不用播放",
+                "不听", "先不用", "跳过", "不用了", "停一下", "停了"
+            ]
+            accept_words = ["好", "好的", "可以", "要", "需要", "播放", "来一首", "放吧", "随便"]
+            non_music_commands = [
+                "天气", "日程", "提醒", "出门", "出去", "帮助", "你是谁", "介绍一下"
+            ]
+
+            if any(word in command for word in decline_words):
+                self._realtime_pending_emotion_music = False
+                return "只播报：好的，那先不播放音乐。"
+
+            if music_type or any(word in command for word in accept_words):
+                chosen = music_type or self._realtime_recommended_music_type or "舒缓"
+                self._realtime_pending_emotion_music = False
+                self._execute_local_action("play_music", {"music_type": chosen})
+                return f"只播报：已为您开始播放{chosen}音乐。"
+
+            # 用户已经提出明确的其他功能需求时，结束音乐关怀询问，
+            # 继续走正常指令路由，避免把天气或日程误判成音乐回答。
+            if not any(word in command for word in non_music_commands):
+                recommended = self._realtime_recommended_music_type or "舒缓"
+                return f"只说这一句：要不要播放{recommended}音乐？"
+
+            self._realtime_pending_emotion_music = False
+
         if self._realtime_pending_music_type:
             if music_type or "随便" in command or "都可以" in command:
                 chosen = music_type or "舒缓"
@@ -113,7 +160,7 @@ class ExpressionAnalyzerApp:
                 self._realtime_pending_music_type = False
                 self._execute_local_action("play_music", {"music_type": "舒缓"})
                 return "只播报：已开始播放舒缓音乐。"
-            return "只说这一句：请从舒缓、动感、伤感、快乐中选择一种音乐类型。"
+            return "只说这一句：请从舒缓、快乐、伤感中选择一种音乐类型。"
 
         if any(word in command for word in ["换一个", "换首", "再换一个", "再来一首"]):
             chosen = self._realtime_music_type or "舒缓"
@@ -130,7 +177,7 @@ class ExpressionAnalyzerApp:
 
         if any(word in command for word in ["播放音乐", "放音乐", "听音乐", "来点音乐", "放点音乐"]):
             self._realtime_pending_music_type = True
-            return "只说这一句：请从舒缓、动感、伤感、快乐中选择一种音乐类型。"
+            return "只说这一句：请从舒缓、快乐、伤感中选择一种音乐类型。"
 
         if self._realtime_pending_schedule and not any(word in command for word in ["日程", "提醒"]):
             schedule = self.scheduler_manager.parse_and_create_schedule(text)
@@ -688,12 +735,33 @@ class ExpressionAnalyzerApp:
                 while self.analyzer.tts_service.is_playing:
                     time.sleep(0.1)
                 
+                realtime_started = False
                 if self.realtime_voice and not self.realtime_voice_failed:
-                    # Realtime mode owns the microphone after the opening
-                    # greeting. Scheduling and music requests are handled by
-                    # the realtime local router instead of the legacy one-shot ASR
-                    # prompts, so users are not asked to answer twice.
-                    print("实时语音模式：跳过旧的日程录音和主动音乐问询")
+                    try:
+                        # 实时模式从这里开始接管麦克风，先完成一次情绪驱动的主动音乐关怀，
+                        # 再进入用户主动对话，避免情绪识别只影响开场问候。
+                        self.realtime_voice.start()
+                        realtime_started = self.realtime_voice.is_running
+                    except Exception as exc:
+                        self.realtime_voice_failed = True
+                        print(f"实时语音启动失败，将回退到旧语音流程: {exc}")
+
+                if realtime_started:
+                    _, recommended_type, _ = self.music_player.get_audio_and_music_type(
+                        emotion_desc, emotion_category, fatigue_level
+                    )
+                    self._realtime_recommended_music_type = recommended_type
+                    self._realtime_pending_emotion_music = True
+                    self._realtime_active_announced = False
+                    print(f"情绪音乐关怀：根据当前状态推荐{recommended_type}音乐")
+                    care_text = (
+                        f"根据刚才的状态分析，您当前情绪是{emotion_desc}，{fatigue_level}，"
+                        f"要不要听点{recommended_type}音乐？"
+                    )
+                    self.realtime_voice.respond_with_instructions(
+                        f"只原样播报这一句话，不要改写、补充或推断：{care_text}"
+                    )
+                    print("情绪音乐关怀已启动，等待用户确认")
                 else:
                     # Legacy fallback path.
                     print("询问日程安排...")
@@ -714,7 +782,10 @@ class ExpressionAnalyzerApp:
                     else:
                         print("未播放音乐，直接进入主动阶段")
 
-                print("开场流程完成")
+                if realtime_started:
+                    print("开场基础流程完成，等待音乐关怀确认")
+                else:
+                    print("开场流程完成")
                 
             else:
                 print("表情分析失败，跳过开场")
@@ -726,9 +797,11 @@ class ExpressionAnalyzerApp:
         finally:
             # 开场结束后进入主动对话阶段
             self.is_interacting = False
-            self.state = self.STATE_ACTIVE
+            if self.state != self.STATE_ENDING:
+                self.state = self.STATE_ACTIVE
             self.last_active_time = time.time()
-            print("已进入主动对话阶段")
+            if self.state == self.STATE_ACTIVE and not self._realtime_pending_emotion_music:
+                self._announce_active_stage()
     
     def cleanup(self):
         """清理资源"""

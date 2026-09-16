@@ -33,9 +33,9 @@ class MusicPlayer:
         # 情绪到音乐类型的映射
         self.emotion_music_map = {
             # 情绪: (默认音乐类型, 对应文件夹, 询问音频)
-            "积极": ("动感", "Music1", "state_good"),
-            "平静": ("动感", "Music1", "state_good"),
-            "专注": ("动感", "Music1", "state_good"),
+            "积极": ("快乐", "Music1", "state_good"),
+            "平静": ("快乐", "Music1", "state_good"),
+            "专注": ("快乐", "Music1", "state_good"),
             "疲惫": ("舒缓", "Music2", "state_tired"),
             "低落": ("伤感", "Music3", "state_down"),
             "愤怒": ("舒缓", "Music2", "state_bad"),
@@ -74,7 +74,7 @@ class MusicPlayer:
         
         # 规则1: 情绪是积极/平静/专注且疲劳状态是精神饱满/精力尚可
         if emotion_category in ["积极", "平静", "专注"] and fatigue_level in ["精神饱满", "精力尚可"]:
-            return "state_good", "动感", "Music1"
+            return "state_good", "快乐", "Music1"
         
         # 规则2: 情绪是积极/平静/专注且疲劳状态是建议休息，或情绪是疲惫
         elif (emotion_category in ["积极", "平静", "专注"] and fatigue_level == "建议休息") or emotion_category == "疲惫":
@@ -90,7 +90,7 @@ class MusicPlayer:
         
         # 默认情况
         else:
-            return "state_good", "动感", "Music1"
+            return "state_good", "快乐", "Music1"
     
     def play_local_audio(self, audio_key):
         """播放本地音频文件"""
@@ -671,6 +671,7 @@ class MusicPlayer:
         """根据音乐类型返回对应的文件夹"""
         type_to_folder = {
             "动感": "Music1",
+            "快乐": "Music1",
             "振奋": "Music1",
             "欢快": "Music1",
             "积极": "Music1",
